@@ -169,16 +169,30 @@ def _docx_document_xml(
 ) -> str:
     bill_from = snapshots.get("BillFrom")
     bill_to = snapshots.get("BillTo")
-    rows = "\n".join(_docx_table_row([
-        str(index),
-        line["description"],
-        line["hsn_sac"],
-        line["quantity"],
-        line["unit"],
-        _money(line["rate"]),
-        _money(line["taxable_value"]),
-        _money(line["line_total"]),
-    ]) for index, line in enumerate(lines, start=1))
+    show_quantity_columns = any(int(line["show_quantity"]) for line in lines)
+    if show_quantity_columns:
+        headers = ["S.No.", "Description", "HSN/SAC", "Qty", "Unit", "Rate", "Taxable", "GST", "Total"]
+        rows = "\n".join(_docx_table_row([
+            str(index),
+            line["description"],
+            line["hsn_sac"],
+            line["quantity"] if int(line["show_quantity"]) else "",
+            line["unit"] if int(line["show_quantity"]) else "",
+            _money(line["rate"]) if int(line["show_quantity"]) else "",
+            _money(line["taxable_value"]),
+            _money(_line_tax(line)),
+            _money(line["line_total"]),
+        ]) for index, line in enumerate(lines, start=1))
+    else:
+        headers = ["S.No.", "Description", "HSN/SAC", "Taxable", "GST", "Total"]
+        rows = "\n".join(_docx_table_row([
+            str(index),
+            line["description"],
+            line["hsn_sac"],
+            _money(line["taxable_value"]),
+            _money(_line_tax(line)),
+            _money(line["line_total"]),
+        ]) for index, line in enumerate(lines, start=1))
     bank_lines = []
     if bank:
         bank_lines = [
@@ -197,16 +211,7 @@ def _docx_document_xml(
         _docx_party_block(bill_from),
         _docx_paragraph("Bill To"),
         _docx_party_block(bill_to),
-        _docx_table([
-            "S.No.",
-            "Description",
-            "HSN/SAC",
-            "Qty",
-            "Unit",
-            "Rate",
-            "Taxable",
-            "Total",
-        ], rows),
+        _docx_table(headers, rows),
         _docx_paragraph(f"Taxable Total: INR {_money(invoice['taxable_total'])}"),
         _docx_paragraph(f"CGST: INR {_money(invoice['cgst_total'])}"),
         _docx_paragraph(f"SGST: INR {_money(invoice['sgst_total'])}"),
@@ -257,9 +262,14 @@ def _write_invoice_pdf(
         "Items:",
     ]
     for index, line in enumerate(lines, start=1):
-        text_lines.append(
-            f"{index}. {line['description']} | Qty {line['quantity']} | Rate INR {_money(line['rate'])} | Total INR {_money(line['line_total'])}"
-        )
+        if int(line["show_quantity"]):
+            text_lines.append(
+                f"{index}. {line['description']} | Qty {line['quantity']} | Rate INR {_money(line['rate'])} | GST INR {_money(_line_tax(line))} | Total INR {_money(line['line_total'])}"
+            )
+        else:
+            text_lines.append(
+                f"{index}. {line['description']} | GST INR {_money(_line_tax(line))} | Total INR {_money(line['line_total'])}"
+            )
     text_lines.extend(
         [
             "",
@@ -406,3 +416,7 @@ def _pdf_escape(value: str) -> str:
 
 def _money(value: object) -> str:
     return f"{Decimal(str(value or 0)):.2f}"
+
+
+def _line_tax(line: sqlite3.Row) -> Decimal:
+    return Decimal(str(line["cgst_amount"] or 0)) + Decimal(str(line["sgst_amount"] or 0)) + Decimal(str(line["igst_amount"] or 0))

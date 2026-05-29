@@ -10,6 +10,7 @@ import {
   RefreshCw,
   Search,
   Settings,
+  Trash2,
   Users,
   WalletCards
 } from "lucide-react";
@@ -600,14 +601,58 @@ function NewInvoice({
 }) {
   const [clientId, setClientId] = useState("");
   const [invoiceDate, setInvoiceDate] = useState(new Date().toISOString().slice(0, 10));
-  const [line, setLine] = useState({ itemId: "", quantity: "1", rate: "" });
-  const item = useMemo(() => items.find((row) => row.id === line.itemId), [items, line.itemId]);
-  const taxRate = useMemo(() => taxRates.find((row) => row.id === item?.default_tax_rate_id), [taxRates, item]);
-  const rate = Number(line.rate || item?.default_rate || 0);
-  const quantity = Number(line.quantity || 1);
-  const taxable = rate * quantity;
-  const gst = taxable * Number(taxRate?.igst_rate || 0) / 100;
+  const defaultTaxRateId = taxRates.find((rate) => Number(rate.total_rate) === 18)?.id || taxRates[0]?.id || "";
+  const [lines, setLines] = useState([
+    {
+      itemId: "",
+      description: "",
+      hsnSac: "",
+      quantity: "1",
+      unit: "",
+      rate: "",
+      gstRateId: defaultTaxRateId,
+      showQuantity: false
+    }
+  ]);
+  const calculatedLines = useMemo(() => lines.map((line) => {
+    const item = items.find((row) => row.id === line.itemId);
+    const taxRate = taxRates.find((row) => row.id === (line.gstRateId || item?.default_tax_rate_id || defaultTaxRateId));
+    const quantity = line.showQuantity ? Number(line.quantity || 1) : 1;
+    const rate = Number(line.rate || item?.default_rate || 0);
+    const taxable = quantity * rate;
+    const gst = taxable * Number(taxRate?.igst_rate || 0) / 100;
+    return {
+      ...line,
+      item,
+      taxRate,
+      effectiveDescription: line.description || item?.description || item?.name || "",
+      quantity,
+      rate,
+      taxable,
+      gst,
+      total: taxable + gst
+    };
+  }), [lines, items, taxRates, defaultTaxRateId]);
+  const taxable = calculatedLines.reduce((sum, line) => sum + line.taxable, 0);
+  const gst = calculatedLines.reduce((sum, line) => sum + line.gst, 0);
   const total = taxable + gst;
+  const validLines = calculatedLines.filter((line) => line.effectiveDescription.trim() && line.rate > 0);
+
+  function updateLine(index: number, patch: Partial<typeof lines[number]>) {
+    setLines((current) => current.map((line, lineIndex) => lineIndex === index ? { ...line, ...patch } : line));
+  }
+
+  function selectItem(index: number, itemId: string) {
+    const item = items.find((row) => row.id === itemId);
+    updateLine(index, {
+      itemId,
+      description: item?.description || item?.name || "",
+      hsnSac: item?.hsn_sac || "",
+      unit: item?.default_unit || "",
+      rate: item?.default_rate ? String(item.default_rate) : "",
+      gstRateId: item?.default_tax_rate_id || defaultTaxRateId
+    });
+  }
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -617,13 +662,16 @@ function NewInvoice({
       billToPartyId: clientId,
       invoiceDate,
       userId,
-      lineItems: [
-        {
-          itemId: line.itemId,
-          quantity: Number(line.quantity || 1),
-          rate: line.rate ? Number(line.rate) : undefined
-        }
-      ]
+      lineItems: calculatedLines.map((line) => ({
+        itemId: line.itemId || undefined,
+        description: line.effectiveDescription,
+        hsnSac: line.hsnSac || undefined,
+        quantity: line.showQuantity ? Number(line.quantity || 1) : 1,
+        showQuantity: line.showQuantity,
+        unit: line.showQuantity ? line.unit || undefined : undefined,
+        rate: line.rate,
+        gstRateId: line.gstRateId || line.item?.default_tax_rate_id || defaultTaxRateId
+      }))
     });
     await onCreated(result.invoiceId);
   }
@@ -659,24 +707,83 @@ function NewInvoice({
         </div>
         <div className="panel">
           <h3>Line Items</h3>
-          <label className="field">
-            <span>Service</span>
-            <select value={line.itemId} onChange={(event) => setLine({ ...line, itemId: event.target.value, rate: "" })} required>
-              <option value="">Select item/service</option>
-              {items.map((row) => <option key={row.id} value={row.id}>{row.name}</option>)}
-            </select>
-          </label>
-          <div className="form-row">
-            <TextInput label="Qty" type="number" value={line.quantity} onChange={(value) => setLine({ ...line, quantity: value })} />
-            <TextInput label="Rate" type="number" value={line.rate || String(item?.default_rate || "")} onChange={(value) => setLine({ ...line, rate: value })} />
-          </div>
+          {lines.map((line, index) => {
+            const calculated = calculatedLines[index];
+            return (
+              <div className="line-editor" key={index}>
+                <label className="field">
+                  <span>Saved Service Optional</span>
+                  <select value={line.itemId} onChange={(event) => selectItem(index, event.target.value)}>
+                    <option value="">Custom description</option>
+                    {items.map((row) => <option key={row.id} value={row.id}>{row.name}</option>)}
+                  </select>
+                </label>
+                <TextInput
+                  label="Description"
+                  value={line.description}
+                  onChange={(value) => updateLine(index, { description: value })}
+                  required
+                />
+                <div className="form-row">
+                  <TextInput label="HSN/SAC" value={line.hsnSac} onChange={(value) => updateLine(index, { hsnSac: value })} />
+                  <TextInput label={line.showQuantity ? "Rate" : "Amount"} type="number" value={line.rate} onChange={(value) => updateLine(index, { rate: value })} />
+                </div>
+                <label className="field checkbox-field">
+                  <input
+                    type="checkbox"
+                    checked={line.showQuantity}
+                    onChange={(event) => updateLine(index, { showQuantity: event.target.checked, quantity: event.target.checked ? line.quantity : "1" })}
+                  />
+                  <span>Show quantity, unit, and rate on invoice</span>
+                </label>
+                {line.showQuantity && (
+                  <div className="form-row">
+                    <TextInput label="Qty" type="number" value={line.quantity} onChange={(value) => updateLine(index, { quantity: value })} />
+                    <TextInput label="Unit" value={line.unit} onChange={(value) => updateLine(index, { unit: value })} />
+                  </div>
+                )}
+                <label className="field">
+                  <span>GST Rate</span>
+                  <select value={line.gstRateId || defaultTaxRateId} onChange={(event) => updateLine(index, { gstRateId: event.target.value })}>
+                    {taxRates.map((rate) => <option key={rate.id} value={rate.id}>{rate.rate_name}</option>)}
+                  </select>
+                </label>
+                <div className="line-total">
+                  <span>{formatMoney(calculated?.taxable)}</span>
+                  <span>GST {formatMoney(calculated?.gst)}</span>
+                  <strong>{formatMoney(calculated?.total)}</strong>
+                  {lines.length > 1 && (
+                    <button className="icon-button" type="button" title="Remove line" onClick={() => setLines((current) => current.filter((_, lineIndex) => lineIndex !== index))}>
+                      <Trash2 size={16} />
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+          <button
+            className="ghost-button"
+            type="button"
+            onClick={() => setLines((current) => [...current, {
+              itemId: "",
+              description: "",
+              hsnSac: "",
+              quantity: "1",
+              unit: "",
+              rate: "",
+              gstRateId: defaultTaxRateId,
+              showQuantity: false
+            }])}
+          >
+            <Plus size={16} /> Add Line
+          </button>
         </div>
         <div className="panel invoice-preview">
           <h3>Preview</h3>
           <SummaryRow label="Taxable Value" value={formatMoney(taxable)} />
           <SummaryRow label="GST" value={formatMoney(gst)} />
           <SummaryRow label="Grand Total" value={formatMoney(total)} strong />
-          <button className="primary-button wide" type="submit" disabled={!clientId || !line.itemId}>
+          <button className="primary-button wide" type="submit" disabled={!clientId || validLines.length === 0}>
             Generate Invoice
           </button>
         </div>
@@ -756,7 +863,7 @@ function InvoiceDetail({ detail }: { detail: AnyRecord | null }) {
       {detail.lineItems?.map((line: AnyRecord) => (
         <div className="line-card" key={line.id}>
           <strong>{line.description}</strong>
-          <span>{line.quantity} x {formatMoney(line.rate)}</span>
+          <span>{Number(line.show_quantity) ? `${line.quantity} x ${formatMoney(line.rate)}` : "Quantity not shown"}</span>
           <span>{formatMoney(line.line_total)}</span>
         </div>
       ))}

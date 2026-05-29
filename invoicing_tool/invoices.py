@@ -15,7 +15,7 @@ MONEY = Decimal("0.01")
 
 @dataclass(frozen=True)
 class InvoiceLineInput:
-    quantity: Decimal | int | float | str
+    quantity: Decimal | int | float | str | None = None
     item_id: str | None = None
     description: str | None = None
     hsn_sac: str | None = None
@@ -24,6 +24,7 @@ class InvoiceLineInput:
     discount_type: str | None = None
     discount_value: Decimal | int | float | str = Decimal("0")
     gst_rate_id: str | None = None
+    show_quantity: bool = True
 
 
 def create_invoice(
@@ -125,11 +126,11 @@ def create_invoice(
             """
             INSERT INTO invoice_line_items (
                 id, local_id, invoice_id, item_id, description, hsn_sac,
-                quantity, unit, rate, discount_type, discount_value,
+                quantity, show_quantity, unit, rate, discount_type, discount_value,
                 taxable_value, gst_rate_id, cgst_rate, sgst_rate, igst_rate,
                 cgst_amount, sgst_amount, igst_amount, line_total, sort_order
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 new_id("line"),
@@ -139,6 +140,7 @@ def create_invoice(
                 line["description"],
                 line["hsn_sac"],
                 line["quantity"],
+                int(line["show_quantity"]),
                 line["unit"],
                 line["rate"],
                 line["discount_type"],
@@ -224,7 +226,12 @@ def _calculate_line(
 
     gst_rate_id = line_input.gst_rate_id or (item["default_tax_rate_id"] if item else None)
     tax_rate = _get_required(connection, "tax_rates", gst_rate_id) if gst_rate_id else None
-    quantity = _decimal(line_input.quantity)
+    if item is None and not line_input.description:
+        raise ValueError("Custom invoice lines require a description.")
+
+    quantity = _decimal(line_input.quantity if line_input.quantity not in (None, "") else 1)
+    if quantity <= 0:
+        raise ValueError("Line quantity must be greater than zero when provided.")
     rate = _decimal(line_input.rate if line_input.rate is not None else (item["default_rate"] if item else 0))
     gross = quantity * rate
     discount_value = _decimal(line_input.discount_value)
@@ -252,6 +259,7 @@ def _calculate_line(
         "description": line_input.description or (item["description"] if item and item["description"] else item["name"] if item else ""),
         "hsn_sac": line_input.hsn_sac or (item["hsn_sac"] if item else None),
         "quantity": str(quantity),
+        "show_quantity": bool(line_input.show_quantity),
         "unit": line_input.unit or (item["default_unit"] if item else None),
         "rate": str(_money(rate)),
         "discount_type": line_input.discount_type,

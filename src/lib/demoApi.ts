@@ -151,7 +151,8 @@ function createInvoice(payload: AnyRecord) {
   const lines = (payload.lineItems || []).map((line: AnyRecord, index: number) => {
     const item = state.items.find((candidate) => candidate.id === line.itemId);
     const rate = Number(line.rate || item?.default_rate || 0);
-    const quantity = Number(line.quantity || 1);
+    const showQuantity = line.showQuantity !== false;
+    const quantity = showQuantity ? Number(line.quantity || 1) : 1;
     const taxRate = state.taxRates.find((candidate) => candidate.id === (line.gstRateId || item?.default_tax_rate_id));
     const taxable = rate * quantity;
     const igst = taxable * Number(taxRate?.igst_rate || 0) / 100;
@@ -160,6 +161,7 @@ function createInvoice(payload: AnyRecord) {
       description: line.description || item?.description || item?.name || "",
       hsn_sac: line.hsnSac || item?.hsn_sac || "",
       quantity,
+      show_quantity: showQuantity ? 1 : 0,
       unit: line.unit || item?.default_unit || "",
       rate,
       taxable_value: taxable,

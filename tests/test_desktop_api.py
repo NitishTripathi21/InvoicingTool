@@ -116,6 +116,38 @@ class DesktopApiTest(unittest.TestCase):
         result_types = {row["object_type"] for row in search["results"]}
         self.assertTrue({"Party", "Invoice"}.issubset(result_types))
 
+        share_invoice = execute(
+            self.db_path,
+            "create_invoice",
+            {
+                "workspaceId": workspace_id,
+                "businessEntityId": entity_id,
+                "billToPartyId": client["partyId"],
+                "invoiceDate": "2026-05-30",
+                "userId": user_id,
+                "lineItems": [
+                    {
+                        "description": "Professional fee for transfer of 1,000 equity shares of ABC Ltd.",
+                        "hsnSac": "998313",
+                        "rate": 100000,
+                        "gstRateId": gst_18["id"],
+                        "showQuantity": False,
+                    },
+                    {
+                        "description": "Professional fee for transfer of 500 preference shares of XYZ Ltd.",
+                        "hsnSac": "998313",
+                        "rate": 50000,
+                        "gstRateId": gst_18["id"],
+                        "showQuantity": False,
+                    },
+                ],
+            },
+        )
+        share_detail = execute(self.db_path, "get_invoice", {"invoiceId": share_invoice["invoiceId"]})["invoice"]
+        self.assertEqual(len(share_detail["lineItems"]), 2)
+        self.assertEqual(str(share_detail["invoice"]["grand_total"]), "177000")
+        self.assertEqual({line["show_quantity"] for line in share_detail["lineItems"]}, {0})
+
 
 if __name__ == "__main__":
     unittest.main()

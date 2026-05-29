@@ -362,6 +362,36 @@ tbody tr:hover {
   gap: 10px;
 }
 
+.checkbox-field {
+  grid-template-columns: 18px 1fr;
+  align-items: center;
+  gap: 8px;
+}
+
+.checkbox-field input {
+  min-height: auto;
+  width: 16px;
+}
+
+.line-editor {
+  display: grid;
+  gap: 2px;
+  padding: 12px;
+  margin-bottom: 12px;
+  border: 1px solid #e1e8eb;
+  border-radius: 8px;
+  background: #fbfcfd;
+}
+
+.line-total {
+  display: grid;
+  grid-template-columns: 1fr auto auto 34px;
+  align-items: center;
+  gap: 10px;
+  color: #5d6c74;
+  font-size: 13px;
+}
+
 .summary-row {
   display: flex;
   justify-content: space-between;
